@@ -1,0 +1,1018 @@
+\documentclass[a4paper,UKenglish,cleveref,autoref,thm-restate]{lipics-v2021}
+
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,backgrounds}
+\usepackage{booktabs}
+\usepackage{array}
+
+\newcommand{\TT}{\textup{\textsc{Tile-Tray}}}
+\newcommand{\SH}{\textup{\textsc{Sheep}}}
+\newcommand{\lies}{\lessdot}
+\newcommand{\occ}{\mathrm{occ}}
+
+\bibliographystyle{plainurl}
+
+\title{Counting Sheep Is Hard: The Complexity of \emph{Sheep a Sheep} and Other Tile-Tray Puzzles}
+\titlerunning{Counting Sheep Is Hard}
+
+\author{Hongjie Yu}{Duke University, Durham, NC, USA}{hongjie.yu@duke.edu}{}{}
+\authorrunning{H. Yu}
+\Copyright{Hongjie Yu}
+
+\ccsdesc[500]{Theory of computation~Problems, reductions and completeness}
+\ccsdesc[500]{Theory of computation~Parameterized complexity and exact algorithms}
+\ccsdesc[300]{Mathematics of computing~Discrete mathematics}
+
+\keywords{Sheep a Sheep, tile matching, NP-completeness, submodular functions, linear layouts, directed pathwidth, pebbling, parameterized complexity}
+
+\supplement{The source code of the exact solver, of the algorithm of Section~\ref{sec:xp} and of all constructions (C and Python) is available from the author.}
+
+% Preprint layout: no line numbers, no series logo or label, and no publisher or
+% licence statement in the PDF metadata. Remove this block for a LIPIcs submission.
+\hideLIPIcs
+\nolinenumbers
+\makeatletter\let\@oddfoot\@empty\makeatother
+\AtBeginDocument{\hypersetup{pdfsubject={Computational complexity of tile-matching puzzles}}}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+\emph{Sheep a Sheep}, a tile-matching game that went viral in 2022, asks the player to clear a heap of stacked tiles by moving uncovered tiles into a tray of seven slots; three equal tiles in the tray vanish, and the game is lost when the tray is full.
+We study the perfect-information version \TT$(k)$ with a tray of $k$ slots.
+Our starting point is the observation that, after any prefix of a play, the content of the tray depends only on the set of tiles taken so far, through their counts modulo three.
+This puts the problem in NP and splits it into two tasks: \emph{grouping} the tiles of each type into triples, and \emph{sequencing} the triples.
+Sequencing alone is tractable for every fixed tray: if every type has exactly three tiles, the load of the tray is a submodular function of the set of taken tiles, and a commitment technique from the theory of linear layouts solves the problem in time $n^{O(k)}$.
+This is hard to improve: for every digraph $D$ we construct such a level whose least winning tray is $2\,\mathrm{dpw}(D)+3$, where $\mathrm{dpw}$ denotes the directed pathwidth.
+Hence the problem is NP-complete when $k$ is part of the input, and a fixed-parameter algorithm in $k$ would show that directed pathwidth is fixed-parameter tractable, which is a long-standing open question.
+Grouping, in contrast, makes the game hard already for the smallest trays: if every type has exactly six tiles, \TT$(k)$ is NP-complete for every fixed $k\ge3$, and under the Exponential Time Hypothesis it has no algorithm that is subexponential in the number of tiles.
+The same dichotomy holds for games in which $m\ge2$ equal tiles vanish, between $m$ and $2m$ tiles per type.
+Hardness persists for levels that consist of isolated stacks with three or six tiles per type: for the tray of the actual game, $k=7$, stacks of height eight suffice, and so do three layers of tiles that overlap by half a tile.
+\end{abstract}
+
+% ===========================================================================
+\section{Introduction}\label{sec:intro}
+
+In September 2022 a WeChat mini-game called \emph{Sheep a Sheep} (\emph{Yang le ge yang}) went viral in China~\cite{CNBC22,ChinaProject22}.
+The screen shows a heap of square tiles carrying pictures.
+The tiles lie in layers and may overlap partially, and a tile can be taken once no other tile lies on it.
+A taken tile moves into a tray with seven slots at the bottom of the screen.
+Three tiles with the same picture in the tray vanish; once all seven slots are occupied without a match, the game is over~\cite{ChinaProject22}.
+The first level is a tutorial.
+The second one became notorious: reportedly only $0.1\%$ of the players cleared it, and the pictures in the lower layers cannot be seen in advance~\cite{Pandaily22}.
+A few aids can be earned, such as moving three tiles out of the tray, taking back a tile, and shuffling the remaining tiles~\cite{Cocos22}.
+Similar mechanics appear in other tile-matching games, for example \emph{3 Tiles}~\cite{WoC22}.
+Soon after the release, programmers published learning agents and other tools for the game, for example~\cite{DIsheep}.
+Such programs face the question studied in this paper: \emph{given a level whose tiles are all known, can it be cleared?}
+
+We model a level by a set of tiles, each with a \emph{type} (its picture), together with a partial order that records which tiles lie above which.
+The tray has capacity $k$; in the game $k=7$.
+We call the decision problem \TT$(k)$, and \SH$(k)$ when the tiles are unit squares in layers as in the game (\cref{sec:model}).
+
+\subparagraph*{Our results.}
+\begin{itemize}
+\item \emph{Counting modulo three.}
+After any prefix of a play the tray holds exactly $|S\cap V_t|\bmod 3$ tiles of each type $t$, where $S$ is the set of tiles taken so far and $V_t$ the set of tiles of type $t$ (\cref{lem:load}).
+Hence the state of the game is a set of tiles, the problem lies in NP, and an undo button is worthless when the level is known.
+\item \emph{Grouping and sequencing.}
+A level is winnable if and only if the tiles of every type can be grouped into triples such that the level is winnable when every triple is a type of its own (\cref{lem:grouping}).
+So the game combines a grouping problem with a sequencing problem, and we determine the complexity of both.
+\item \emph{Three of a kind: sequencing is easy for a fixed tray.}
+If every type has exactly three tiles, \TT$(k)$ can be solved in time $n^{2k+O(1)}$ (\cref{thm:xp}).
+The key is that the load of the tray is then a submodular function of the set of taken tiles, so that a commitment argument in the style of Tamaki's algorithm for directed pathwidth~\cite{Tamaki11} applies.
+For $k=3$ there is a linear-time criterion (\cref{thm:k3easy}).
+With $b$ additional types of six tiles the running time grows by a factor $10^b$ (\cref{cor:few}).
+\item \emph{\dots and as hard as directed pathwidth.}
+For every digraph $D$ we construct a level with three tiles per type whose least winning tray is exactly $2\,\mathrm{dpw}(D)+3$, where $\mathrm{dpw}(D)$ is the directed pathwidth of $D$ (\cref{thm:dpw}).
+Hence the problem is NP-complete when $k$ is part of the input, and an algorithm with running time $f(k)\,n^{O(1)}$ would show that directed pathwidth is fixed-parameter tractable, which is a well-known open problem (\cref{cor:dpw}).
+Moreover, under the Small Set Expansion Conjecture the least winning tray cannot be approximated within any constant factor.
+A second construction relates the tray to pebbling: its instances need a tray of size exactly $2r+2$, where $r$ is the least number of pebbles in a one-shot pebbling of a directed acyclic graph (\cref{thm:pebbling}).
+\item \emph{Six of a kind: grouping is hard.}
+If every type has exactly six tiles, \TT$(k)$ is NP-complete for every fixed $k\ge3$ (\cref{thm:six}).
+Under the Exponential Time Hypothesis there is no algorithm with running time $2^{o(n)}$, and the factor $10^b$ above cannot be replaced by $2^{o(b)}$ (\cref{cor:eth}).
+The same contrast appears in every game of this kind: if $m\ge2$ equal tiles vanish, levels with exactly $m$ tiles per type are easy for a fixed tray, and levels with exactly $2m$ tiles per type are hard (\cref{prop:m}).
+\item \emph{Stacks and the actual game.}
+Hardness does not need complicated covering orders.
+For every fixed $k\ge 3$, \TT$(k)$ is NP-complete even when the tiles form isolated stacks and every type has three or six tiles (\cref{thm:k3,thm:general}).
+For $k=3$ stacks of height two suffice; for general $k$ we use stacks of height $k+1$.
+For the game's tray, $k=7$, this gives levels with stacks of height eight, or levels on only three layers if tiles may overlap by half a tile, as they do in the game (\cref{cor:game}).
+\item \emph{Further observations.}
+For every $k$ the problem is polynomial when the covering order has bounded width, in particular for a bounded number of stacks (\cref{thm:width}).
+Completing a triple whenever possible is safe for types with three tiles (\cref{lem:closing}), but not for types with six tiles (\cref{prop:cex}).
+\end{itemize}
+\Cref{tab:landscape} summarizes the results.
+The algorithm and all constructions have been implemented and validated against an exact solver on small instances (\cref{sec:verify}).
+
+\begin{table}[t]
+\centering
+\caption{The complexity of \TT$(k)$ with $n$ tiles. Entries marked $\dagger$ hold for isolated stacks (every tile lies on at most one tile and carries at most one tile) of the stated height, with types of three and six tiles.}
+\label{tab:landscape}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.18\linewidth}>{\raggedright\arraybackslash}p{0.36\linewidth}>{\raggedright\arraybackslash}p{0.40\linewidth}@{}}
+\toprule
+capacity $k$ & exactly three tiles per type & six tiles per type\\
+\midrule
+$k\le 2$ & only the empty level wins & same\\
+\addlinespace[2pt]
+$k=3$ & linear time (\cref{thm:k3easy}) & NP-complete (\cref{thm:six}); height 2$^\dagger$ (\cref{thm:k3})\\
+\addlinespace[2pt]
+fixed $k\ge 4$ & time $n^{2k+O(1)}$ (\cref{thm:xp}) & NP-complete (\cref{thm:six}); height $k+1$$^\dagger$ (\cref{thm:general})\\
+\addlinespace[2pt]
+$k=7$, game geometry & polynomial time & NP-complete on three layers$^\dagger$ (\cref{cor:game})\\
+\addlinespace[2pt]
+$k$ part of the input & NP-complete (\cref{cor:dpw}, \cref{thm:pebbling}) & NP-complete\\
+\addlinespace[2pt]
+$k$ as parameter & least tray $2\,\mathrm{dpw}(D)+3$ (\cref{thm:dpw}); fixed-parameter tractable only if directed pathwidth is (\cref{cor:dpw}) & NP-complete for $k=3$\\
+\midrule
+$b$ six-tile types, others three & \multicolumn{2}{@{}p{0.78\linewidth}@{}}{time $10^b\,n^{2k+O(1)}$ (\cref{cor:few}); not $2^{o(b)}n^{O(1)}$ under ETH (\cref{cor:eth})}\\
+\addlinespace[2pt]
+order of width $w$ & \multicolumn{2}{@{}p{0.78\linewidth}@{}}{time $n^{O(w)}$ for every $k$ and all types (\cref{thm:width})}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subparagraph*{Related work.}
+The closest relative is Mahjong solitaire (Shanghai), in which two equal free tiles are removed at a time and there is no tray.
+Condon, Feigenbaum, Lund and Shor~\cite{CFLS97} list an optimization version of Mah-Jongg among the stochastic PSPACE-hard functions that are as hard to approximate closely as to compute exactly.
+De Bondt~\cite{deBondt12} proved that Mahjong solitaire with peeking, that is, with all tiles known, is NP-complete even for isolated stacks of height three, and that layouts of isolated stacks of height at most two are easy; he also proved Shisen-Sho NP-complete~\cite{deBondt20}.
+Card solitaires such as Klondike~\cite{LM09}, FreeCell~\cite{Helmert03}, Spider~\cite{Stern11} and Pyramid~\cite{IM13} are NP-complete, and so are match-three games~\cite{GLN14} and ball and water sorting puzzles~\cite{Ito22}.
+For surveys and general gadget frameworks see~\cite{KPS08,HD09,DHL20}.
+
+The new ingredient of \SH{} is the tray: every tile passes through a small buffer, and only the counts modulo three matter.
+This brings the game close to pebbling, with the tray capacity in the role of the number of pebbles.
+Register allocation and pebbling have a long history in complexity theory~\cite{Sethi75,GLT80,HK81,APW12}, and our \cref{thm:pebbling} reduces from the zero-I/O case of one-shot red--blue pebbling, which Böhnlein, Papp and Yzelman showed to be NP-hard~\cite{BPYarxiv}.
+
+A play is also a linear layout of the tiles, and the tray load is its width.
+For fixed width, layout parameters defined by submodular functions, such as pathwidth and directed pathwidth, can be computed in polynomial time by Tamaki's commitment technique~\cite{Tamaki11}, which Nagamochi formulated for linear layouts of submodular systems~\cite{Nagamochi12}; uncrossing arguments of this kind are also behind the monotonicity proofs of graph searching~\cite{BS91}.
+Our algorithm for three tiles per type applies this technique under the precedence constraints of the game, and our hardness results show that it stops working as soon as the load is not submodular.
+Whether directed pathwidth is fixed-parameter tractable is open~\cite{GLS25}; by \cref{thm:dpw} the game with three tiles per type contains this problem, so the same question for the game is at least as hard.
+With pairs instead of triples, a level whose pairs are ordered by the covering relation is an instance of sequencing to minimize the maximum cumulative cost~\cite[problem SS7]{GJ79}, a classical problem that is NP-complete in general and polynomial for series-parallel orders~\cite{AK78}.
+
+\subparagraph*{Organization.}
+\Cref{sec:model} defines the model and proves the counting lemma.
+\Cref{sec:easy} separates grouping from sequencing and treats easy cases and safe moves.
+\Cref{sec:xp} contains the algorithm for three tiles per type.
+\Cref{sec:hard} proves hardness for every fixed $k$, first for six tiles per type and then for isolated stacks and the geometry of the game.
+\Cref{sec:pebbling} relates three tiles per type to directed pathwidth and to pebbling, which settles the case that $k$ is part of the input.
+\Cref{sec:verify} reports on our implementation, and \cref{sec:open} concludes with open problems.
+
+% ===========================================================================
+\section{The model}\label{sec:model}
+
+\begin{definition}[\TT]\label{def:tt}
+An instance consists of a finite set $V$ of $n$ \emph{tiles}; a map $\tau$ from $V$ to a set of \emph{types} such that every type class $V_t=\tau^{-1}(t)$ has a size divisible by three; a relation $\lies$ on $V$ whose transitive closure $\prec$ is a strict partial order ($u\lies v$ reads \emph{$u$ lies on $v$}); and a \emph{capacity} $k\ge 1$.
+A tile $v$ is \emph{free} with respect to a set $S\subseteq V$ of \emph{taken} tiles if $v\notin S$ and every $u\prec v$ belongs to $S$.
+A \emph{play} is an ordering $v_1,\dots,v_n$ of $V$ in which every $v_i$ is free with respect to $\{v_1,\dots,v_{i-1}\}$.
+The \emph{tray} is a multiset of types, initially empty.
+Taking $v_i$ adds $\tau(v_i)$ to the tray, and if the tray now contains three copies of $\tau(v_i)$, these three are removed.
+A play is \emph{winning} if after each step the tray holds at most $k-1$ tiles.
+The problem \TT$(k)$ asks whether a winning play exists.
+\end{definition}
+
+In the game, a tile is a unit square in some layer, and a tile lies on every tile of a lower layer that it overlaps.
+Formally, an instance of \SH$(k)$ gives every tile $v$ a layer $\ell_v\in\mathbb Z$ and a position $(x_v,y_v)\in\frac12\mathbb Z^2$, and $u\lies v$ holds if and only if $\ell_u>\ell_v$, $|x_u-x_v|<1$ and $|y_u-y_v|<1$.
+(The game uses finer offsets; half offsets suffice for us.)
+An instance has \emph{isolated stacks} if every tile lies on at most one tile and at most one tile lies on it, so that $\lies$ is a disjoint union of chains; the chains are the \emph{stacks}, and the number of tiles of a stack is its \emph{height}.
+Isolated stacks of height at most $h$ are realized in \SH{} on $h$ layers by giving every stack its own position, two units apart from all others, and putting its tiles in consecutive layers.
+The covering order is then exactly the one prescribed.
+
+\begin{lemma}[counting modulo three]\label{lem:load}
+After the first $i$ steps of a play, with $S=\{v_1,\dots,v_i\}$, the tray contains exactly $|S\cap V_t|\bmod 3$ tiles of every type~$t$.
+In particular, the number of tiles in the tray is
+\[
+  L(S)\;=\;\sum_{t}\bigl(|S\cap V_t|\bmod 3\bigr),
+\]
+and a play is winning if and only if $L(\{v_1,\dots,v_i\})\le k-1$ for every $i$.
+\end{lemma}
+
+\begin{proof}
+By induction on $i$.
+Taking a tile of type $t$ raises the number of taken $t$-tiles by one.
+If that number becomes $\equiv 0 \pmod 3$, the tray had two tiles of type $t$, and these vanish together with the new one; otherwise the new tile stays in the tray.
+Other types are not affected.
+\end{proof}
+
+So the tray after a prefix does not depend on the order of the prefix, and the position of the game is just the set of taken tiles.
+We call $L(S)$ the \emph{load} of the set $S$.
+We record some consequences.
+
+\begin{corollary}\label{cor:basic}
+\begin{enumerate}[(a)]
+\item \TT{} is in NP: a winning play is a certificate that can be checked in polynomial time.
+\item An undo button gives no advantage when all tiles are known, because a position is determined by the set of taken tiles.
+\item If $k\le 2$, no instance with at least one tile is winnable.
+\item If there are at most $(k-1)/2$ types, every play is winning.
+\end{enumerate}
+\end{corollary}
+
+\begin{proof}
+Parts (a) and (b) follow from \cref{lem:load}.
+For (c), a non-empty instance has at least three tiles, and after two steps the tray holds two tiles.
+For (d), every type contributes at most two tiles to the tray.
+\end{proof}
+
+For $k=3$ the tray can never hold tiles of two types, which forces a very rigid structure.
+
+\begin{lemma}[triples for $k=3$]\label{lem:triples}
+In every winning play with capacity $k=3$, the tiles $v_{3j+1},v_{3j+2},v_{3j+3}$ have the same type for every $j\ge 0$.
+\end{lemma}
+
+\begin{proof}
+We show by induction on $j$ that the tray is empty after step $3j$; this holds for $j=0$.
+If $v_{3j+2}$ had a type different from that of $v_{3j+1}$, the tray would contain one tile of each of two types, and any further tile would leave three tiles in it.
+So $v_{3j+2}$ has the type of $v_{3j+1}$, and then $v_{3j+3}$ must complete the triple, since otherwise the tray would hold three tiles.
+\end{proof}
+
+% ===========================================================================
+\section{Grouping, sequencing, and easy cases}\label{sec:easy}
+
+A play does two things at once: it decides which tiles of a type vanish together, and in which order the tiles are taken.
+The first lemma separates the two.
+A \emph{refinement} of an instance $I$ is an instance $I'$ with the same tiles, the same order and the same capacity, in which every type has exactly three tiles and every type class is contained in a type class of $I$.
+
+\begin{lemma}[grouping]\label{lem:grouping}
+An instance is winnable if and only if one of its refinements is winnable.
+Moreover, every winning play of a refinement of $I$ is a winning play of $I$.
+\end{lemma}
+
+\begin{proof}
+Let $\pi$ be a winning play of $I$.
+For every type $t$, list the tiles of $V_t$ in the order of $\pi$ and cut the list into consecutive triples; let these triples be the type classes of $I'$.
+After a prefix of $\pi$ that contains $c$ tiles of $V_t$, all triples of $V_t$ are complete or untouched except possibly one, which contains $c\bmod 3$ tiles.
+So both instances have the same load after every prefix of $\pi$, and $\pi$ wins $I'$.
+
+Conversely, let $\pi'$ win a refinement $I'$.
+After a prefix of $\pi'$ that contains $c_1,\dots,c_j$ tiles of the triples into which $V_t$ is split, the type $t$ contributes $(c_1+\dots+c_j)\bmod 3\le\sum_i(c_i\bmod 3)$ to the load of $I$.
+Hence the load of $I$ never exceeds that of $I'$, and $\pi'$ wins $I$.
+\end{proof}
+
+So the game consists of a \emph{grouping} problem, the choice of a refinement, and a \emph{sequencing} problem, the solution of an instance in which every type has exactly three tiles.
+We will see that for a fixed tray the sequencing problem is easy (\cref{sec:xp}), whereas grouping makes the game hard (\cref{sec:hard}).
+We begin with the smallest tray.
+
+\begin{theorem}\label{thm:k3easy}
+If every type has exactly three tiles, \TT$(3)$ can be decided in linear time.
+\end{theorem}
+
+\begin{proof}
+Let $H$ be the digraph on the types with an arc $s\to t$ whenever $s\ne t$ and some tile of type $s$ lies on some tile of type $t$.
+We claim that the instance is winnable if and only if $H$ is acyclic; this can be tested in linear time.
+
+If a winning play exists, by \cref{lem:triples} it takes the three tiles of each type consecutively.
+If $u\lies v$ with $\tau(u)=s\ne t=\tau(v)$, then $u$ is taken before $v$, so type $s$ is taken before type $t$; hence the order in which the types are taken is a topological order of $H$.
+
+Conversely, let $H$ be acyclic.
+Take the types in a topological order of $H$, and the three tiles of each type in an order compatible with $\prec$.
+Let $u\prec v$ with $\tau(v)=t$.
+A chain $u=w_0\lies w_1\lies\dots\lies w_s=v$ projects onto a walk in $H$ from $\tau(u)$ to $t$ after deleting repeated types.
+If $\tau(u)\ne t$, then $\tau(u)$ precedes $t$ in the topological order, so $u$ is taken before $v$.
+If $\tau(u)=t$, all $w_i$ have type $t$, as any other type on the chain would close a cycle in $H$; so $u$ is taken before $v$ within the triple of $t$.
+Hence every tile is free when taken, and the tray never holds more than two tiles.
+\end{proof}
+
+\begin{theorem}\label{thm:width}
+If the partial order $\prec$ has width $w$, that is, no $w+1$ tiles are pairwise incomparable, then \TT$(k)$ can be decided in time $(n/w+1)^w\cdot\mathrm{poly}(n)$, for every $k$ given in the input.
+\end{theorem}
+
+\begin{proof}
+By Dilworth's theorem~\cite{Dilworth50}, $V$ is the union of $w$ chains $C_1,\dots,C_w$ of $\prec$, and such chains can be found in polynomial time by bipartite matching.
+Every set of taken tiles that can occur in a play is downward closed in $\prec$, so it meets each chain $C_i$ in a prefix; hence there are at most $\prod_i(|C_i|+1)\le(n/w+1)^w$ such sets.
+By \cref{lem:load} a breadth-first search over these sets decides the instance: from a set $S$ with $L(S)\le k-1$ we may move to $S\cup\{v\}$ for every free tile $v$ with $L(S\cup\{v\})\le k-1$.
+\end{proof}
+
+With isolated stacks, the width is the number of stacks, so levels with a bounded number of stacks are easy.
+
+Some moves need no foresight: for a type with exactly three tiles, finishing it early never hurts.
+
+\begin{lemma}[closing moves]\label{lem:closing}
+Let $S$ be a set of taken tiles from which a winning continuation exists, and let $t$ be a type with exactly three tiles, all of whose tiles outside $S$ are free with respect to $S$.
+Let $X=V_t\setminus S$.
+If $|X|=1$, or $|X|=2$ and $L(S)\le k-2$, or $|X|=3$ and $L(S)\le k-3$, then a winning continuation from $S$ exists that starts by taking the tiles of $X$.
+\end{lemma}
+
+\begin{proof}
+Let $\sigma$ be a winning continuation from $S$, and let $\sigma'$ take the tiles of $X$ first and then the tiles of $\sigma$ other than those of $X$, in the order of $\sigma$.
+In $\sigma'$ every tile is free when it is taken: the tiles of $X$ are free with respect to $S$, and every other tile is preceded in $\sigma'$ by all tiles that precede it in $\sigma$.
+While $X$ is being taken, the tray holds at most $L(S)+|X|-1\le k-1$ tiles.
+Afterwards, a prefix of $\sigma'$ leads to a set $S\cup X\cup P$, where $P$ consists of the first tiles of $\sigma$ outside $X$; the shortest prefix of $\sigma$ containing $P$ leads to a set $S\cup P\cup Y$ with $Y\subseteq X$.
+The two sets differ only in tiles of type $t$, and type $t$ contributes $0$ to $L(S\cup X\cup P)$, so $L(S\cup X\cup P)\le L(S\cup P\cup Y)\le k-1$.
+\end{proof}
+
+The case $|X|=1$ says that \emph{completing a triple is safe} for types with three tiles.
+This fails for larger types.
+
+\begin{proposition}\label{prop:cex}
+For types with six tiles, completing a triple can be the only losing move.
+In the instance of \cref{tab:cex} with $k=4$, after taking tiles $1$ and $2$ the only move that completes a triple, tile $4$, loses, whereas taking tile $5$ wins.
+\end{proposition}
+
+\begin{table}[t]
+\centering
+\caption{An instance with $k=4$, a type $A$ of three tiles and a type $B$ of six tiles. ``After'' lists the tiles that must be taken first (the transitive reduction is not shown). The play $1,2,5,6,3,7,9,8,4$ wins; the row below it gives the tray size after each step.}
+\label{tab:cex}
+\begin{tabular}{@{}l*{9}{c}@{}}
+\toprule
+tile & 1 & 2 & 3 & 4 & 5 & 6 & 7 & 8 & 9\\
+type & $B$ & $B$ & $A$ & $B$ & $A$ & $B$ & $B$ & $B$ & $A$\\
+after & -- & 1 & -- & 2 & 1,2 & 1,2,5 & 1,3,6 & 5,6 & 1,7\\
+\midrule
+winning play & 1 & 2 & 5 & 6 & 3 & 7 & 9 & 8 & 4\\
+tray size & 1 & 2 & 3 & 1 & 2 & 3 & 1 & 2 & 0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{proof}
+The winning play is given in \cref{tab:cex}.
+After $1,2$ the free tiles are $3$, $4$ and $5$, and only $4$ completes a triple.
+Suppose $4$ is taken next; the tray is then empty, and $3,5,6,7,8,9$ remain.
+Tile $9$ needs $7$, which needs $3$ and $6$, and $6$ needs $5$.
+Before the last of $6,7,8$ is taken, the tray contains two $B$-tiles; moreover $7$ must precede tile $9$, so the two $A$-tiles $3$ and $5$ are both in the tray just before $7$ is taken.
+If $7$ is the last of $6,7,8$, then just before it the tray holds $3,5$ and two $B$-tiles, which is four tiles.
+Otherwise $7$ is taken while $3,5,6$ are in the tray and leaves four tiles.
+Both are losing.
+\end{proof}
+
+% ===========================================================================
+\section{Three of a kind: polynomial time for every fixed tray}\label{sec:xp}
+
+Call an instance \emph{three-uniform} if every type has exactly three tiles.
+By \cref{lem:grouping}, three-uniform instances are what remains of the game once the grouping is fixed.
+We show that they can be solved in time $n^{O(k)}$.
+The reason is that their load is a submodular function.
+This allows us to use the commitment technique that Tamaki introduced for directed pathwidth~\cite{Tamaki11} and that Nagamochi extended to linear layouts of submodular systems~\cite{Nagamochi12}; we apply it on the lattice of ideals of the covering order.
+
+An \emph{ideal} is a set $S\subseteq V$ such that $u\prec v\in S$ implies $u\in S$.
+The sets of tiles taken during a play are ideals, and unions and intersections of ideals are ideals.
+In a three-uniform instance, $L(S)=|S|-3\,c(S)$ for every $S\subseteq V$, where $c(S)$ is the number of types $t$ with $V_t\subseteq S$.
+
+\begin{lemma}[submodularity]\label{lem:submod}
+In a three-uniform instance, $L(A\cup B)+L(A\cap B)\le L(A)+L(B)$ for all $A,B\subseteq V$.
+\end{lemma}
+
+\begin{proof}
+We have $|A\cup B|+|A\cap B|=|A|+|B|$.
+A type contained in $A$ or in $B$ is contained in $A\cup B$, and a type contained in both is also contained in $A\cap B$; hence $c(A\cup B)+c(A\cap B)\ge c(A)+c(B)$.
+\end{proof}
+
+With larger types the lemma fails.
+If $A$ and $B$ each consist of three tiles of one six-tile type and share exactly one tile, then $L(A)=L(B)=0$, but $L(A\cup B)=2$ and $L(A\cap B)=1$.
+
+Fix a three-uniform instance and a capacity $k$.
+A \emph{state} is an ideal $S$ with $L(S)\le k-1$.
+For states $S\subseteq T$ we write $S\leadsto T$ if there are states $S=T_0\subset T_1\subset\dots\subset T_p=T$ with $|T_j\setminus T_{j-1}|=1$ for all $j$; such a sequence is a \emph{path}.
+By \cref{lem:load}, the instance is winnable if and only if $\emptyset\leadsto V$, and we call a state $S$ \emph{winnable} if $S\leadsto V$.
+Let $[S,T]$ denote the set of ideals $X$ with $S\subseteq X\subseteq T$.
+A state $T\ne S$ with $S\leadsto T$ is an \emph{extension} of $S$.
+An extension $T$ of $S$ is \emph{non-expanding} if $L(T)\le L(S)$, and \emph{safe} if $L(X)\ge L(T)$ for every $X\in[S,T]$.
+Safe extensions are non-expanding.
+
+\begin{lemma}[uncrossing]\label{lem:uncross}
+Let $T$ be a non-expanding extension of $S$, and let $X$ be inclusion-maximal among the ideals that minimize $L$ over $[S,T]$.
+Then $X$ is a safe extension of $S$.
+\end{lemma}
+
+\begin{proof}
+If $S$ minimizes $L$ over $[S,T]$, then so does $T$, because $L(T)\le L(S)$; hence $X\ne S$.
+Let $S=T_0\subset\dots\subset T_p=T$ be a path.
+For every $j$ the ideal $X\cup T_j$ belongs to $[S,T]$, so $L(X\cup T_j)\ge L(X)$, and \cref{lem:submod} gives
+\[
+  L(X\cap T_j)\;\le\; L(X)+L(T_j)-L(X\cup T_j)\;\le\; L(T_j)\;\le\; k-1 .
+\]
+The ideals $X\cap T_j$ grow from $S$ to $X$ by at most one tile per step, so after deleting repetitions they form a path, and $S\leadsto X$.
+Finally $X$ is safe, since $[S,X]\subseteq[S,T]$.
+\end{proof}
+
+\begin{lemma}[commitment]\label{lem:commit}
+Let $X$ be a safe extension of $S$, and let $S\leadsto Z$.
+Then $X\leadsto X\cup Z$ and $L(X\cup Z)\le L(Z)$.
+In particular, $S$ is winnable if and only if $X$ is winnable.
+\end{lemma}
+
+\begin{proof}
+Let $S=Z_0\subset\dots\subset Z_q=Z$ be a path.
+For every $i$ we have $Z_i\cap X\in[S,X]$, hence $L(Z_i\cap X)\ge L(X)$ and, by \cref{lem:submod}, $L(Z_i\cup X)\le L(Z_i)+L(X)-L(Z_i\cap X)\le L(Z_i)$.
+So the ideals $Z_i\cup X$ are states; after deleting repetitions they form a path from $X$ to $X\cup Z$.
+For the last claim take $Z=V$, and note that conversely $S\leadsto X\leadsto V$ if $X$ is winnable.
+\end{proof}
+
+Taking a tile changes the load by $+1$, or by $-2$ if the tile completes its type.
+The following recursive procedure $\textsc{NE}(S)$ takes a state $S$ with load $\ell=L(S)$ and returns a safe extension of $S$, or $\bot$.
+\begin{enumerate}[(1)]
+\item If some free tile $v$ completes its type, return $S\cup\{v\}$.
+\item If $\ell=k-1$, return $\bot$.
+\item For every free tile $v$: let $Z\leftarrow S\cup\{v\}$.
+While $L(Z)=\ell+1$ and $\textsc{NE}(Z)\ne\bot$, let $Z\leftarrow\textsc{NE}(Z)$.
+If now $L(Z)\le\ell$, return an inclusion-maximal minimizer of $L$ over $[S,Z]$.
+\item Return $\bot$.
+\end{enumerate}
+
+\begin{lemma}\label{lem:ne}
+If $S$ has a non-expanding extension, then $\textsc{NE}(S)$ returns a safe extension of $S$; otherwise it returns $\bot$.
+\end{lemma}
+
+\begin{proof}
+We use induction on $k-1-\ell$.
+First, every set returned is a safe extension.
+In step~(1) this holds because $L(S\cup\{v\})=\ell-2$ and $[S,S\cup\{v\}]=\{S,S\cup\{v\}\}$.
+In step~(3), by induction every value of $Z$ is an extension of $S$, the final one is non-expanding, and \cref{lem:uncross} applies.
+In particular $\bot$ is returned if $S$ has no non-expanding extension.
+
+Now let $T$ be a non-expanding extension of $S$, with a path $S=T_0\subset T_1\subset\dots\subset T_p=T$, and suppose that step~(1) does not apply.
+Then $L(T_1)=\ell+1\le k-1$ and $T_1=S\cup\{v\}$ for a free tile $v$.
+Consider the iteration of step~(3) for this $v$, if no earlier iteration returns.
+We claim that at all times $Z\leadsto Y$ for some state $Y$ with $L(Y)\le\ell$; initially $Y=T$.
+As long as $L(Z)=\ell+1$, the state $Y$ is a non-expanding extension of $Z$, so by induction $\textsc{NE}(Z)$ returns a safe extension $Z'$ of $Z$, and \cref{lem:commit} yields $Z'\leadsto Z'\cup Y$ with $L(Z'\cup Y)\le L(Y)\le\ell$.
+Since $Z$ grows in every round, the loop ends, and it can only end with $L(Z)\le\ell$.
+\end{proof}
+
+\begin{theorem}\label{thm:xp}
+Three-uniform instances of \TT$(k)$ can be decided in time $n^{2k+O(1)}$, and a winning play can be found within the same time.
+\end{theorem}
+
+\begin{proof}
+Start with $Z=\emptyset$ and replace $Z$ by $\textsc{NE}(Z)$ until $Z=V$; reject if $\bot$ is returned.
+If we reach $V$, then $\emptyset\leadsto V$.
+Conversely, let the instance be winnable.
+By \cref{lem:commit} every $Z$ that occurs is winnable.
+A winnable state $Z\ne V$ has the non-expanding extension $V$, so $\textsc{NE}(Z)\ne\bot$ by \cref{lem:ne}, and since $Z$ grows we reach $V$.
+A winning play is obtained by keeping, with every extension, a path that leads to it; the proof of \cref{lem:uncross} shows how to obtain a path to the minimizer.
+
+A call of $\textsc{NE}$ at load $\ell<k-1$ makes at most $n^2$ calls at load $\ell+1$, namely at most $n$ rounds for each of at most $n$ tiles, and a call at load $k-1$ makes none.
+Hence one of the at most $n$ top-level calls causes $O(n^{2(k-1)})$ calls in total.
+Apart from its recursive calls, each call takes polynomial time; this includes one minimization of $L$ over an interval $[S,Z]$.
+For $X\in[S,Z]$, the difference $L(X)-L(S)$ is the number of tiles of $X\setminus S$ minus three times the number of types that are contained in $X$ but not in $S$.
+So we look for a set of tiles of $Z\setminus S$ that is closed under $\prec$ within $Z\setminus S$ and maximizes three times the number of types it completes minus its size.
+This is a maximum-weight closure problem, which reduces to a minimum cut~\cite{Picard76}, and an inclusion-maximal optimal closure can be read off a maximum flow.
+\end{proof}
+
+The minimization in step~(3) cannot simply be dropped: the variant that commits to the first non-expanding extension it finds is incorrect, as small instances show (\cref{sec:verify}).
+Together with \cref{lem:grouping}, \cref{thm:xp} also covers instances with few large types.
+
+\begin{corollary}\label{cor:few}
+Instances in which all but $b$ types have exactly three tiles, and these $b$ types have six tiles each, can be decided in time $10^b\cdot n^{2k+O(1)}$.
+\end{corollary}
+
+\begin{proof}
+A six-tile type can be split into two triples in ten ways, so the instance has $10^b$ refinements.
+By \cref{lem:grouping} it suffices to run the algorithm of \cref{thm:xp} on each of them.
+\end{proof}
+
+\begin{remark}
+From the point of view of layout problems, a play is a linear layout of the tiles; adding to $L(X)$ a large multiple of the number of pairs $u\prec v$ with $v\in X$ and $u\notin X$ gives a submodular function on all subsets of $V$ whose layouts of width at most $k-1$ are exactly the winning plays.
+This is the setting of Nagamochi's framework~\cite{Nagamochi12}; we preferred a direct argument on the lattice of ideals, which is short and self-contained.
+By \cref{thm:dpw} the instances of this section include directed pathwidth, the problem for which Tamaki developed the technique.
+Nothing in this section depends on the number three; see \cref{sec:m}.
+\end{remark}
+
+% ===========================================================================
+\section{Six of a kind: hardness for every fixed tray}\label{sec:hard}
+
+We reduce from 3-SAT.
+Let $\varphi$ have variables $x_1,\dots,x_n$ and clauses $C_1,\dots,C_m$, where $C_j$ has $c_j\in\{1,2,3\}$ literals $\lambda_{j,1},\dots,\lambda_{j,c_j}$ on distinct variables.
+For a literal $\lambda$ let $\occ(\lambda)$ be its number of occurrences.
+
+\subsection{Exactly six tiles per type}\label{sec:six}
+
+With arbitrary covering orders the reduction is short.
+The choices are made by the following two kinds of six-tile types, which we use throughout this section.
+\begin{itemize}
+\item For every variable $x_i$, a \emph{variable type} $V_i=\{g_i,g_i',t_i,f_i,d_i,d_i'\}$: two \emph{gates} $g_i,g_i'$, two \emph{sides} $t_i,f_i$ and two \emph{late} tiles $d_i,d_i'$.
+\item For every clause $C_j$, a \emph{clause type} $K_j=\{h_j,h_j'\}\cup\{\kappa_{j,r}:r\le c_j\}\cup\{d_{j,s}:s\le 4-c_j\}$: two gates $h_j,h_j'$, a \emph{literal tile} $\kappa_{j,r}$ for every literal of $C_j$, and $4-c_j\ge1$ late tiles $d_{j,s}$.
+\end{itemize}
+The idea is that late tiles stay out of reach until all gates are taken.
+Before that, only four tiles of a variable type and at most five tiles of a clause type are available, so exactly one triple of each can be taken: a triple $\{g_i,g_i',t_i\}$ or $\{g_i,g_i',f_i\}$ sets the variable, and a triple $\{h_j,h_j',\kappa_{j,r}\}$ picks a true literal of the clause.
+
+For $k\ge3$, the instance $P_k(\varphi)$ consists of $k$ disjoint copies of the following, called \emph{universes}: the types $V_1,\dots,V_n$ and $K_1,\dots,K_m$, and a \emph{relay type} $Q=\{q,q',q'',z,z',z''\}$ with three \emph{relay tiles} $q,q',q''$ and three late tiles $z,z',z''$.
+The order is generated by the following relations.
+Within each universe, $t_i$ lies on $\kappa_{j,r}$ if $\lambda_{j,r}=x_i$, and $f_i$ lies on $\kappa_{j,r}$ if $\lambda_{j,r}=\neg x_i$; and every gate lies on the three relay tiles.
+Moreover, every relay tile of every universe lies on every late tile of every universe.
+Every type has exactly six tiles, and $P_k(\varphi)$ has $6k(n+m+1)$ tiles; see \cref{fig:poset}.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize, >={Stealth[length=2mm]},
+  box/.style={draw, rounded corners=2pt, align=center, inner sep=3pt, minimum height=7mm},
+  on/.style={->, semithick}]
+\node[box, fill=blue!10] (sides) at (0,2.3) {sides $t_i,f_i$};
+\node[box, fill=blue!10] (gates) at (4.0,2.3) {gates $g_i,g_i',h_j,h_j'$};
+\node[box, fill=orange!20] (lit) at (0,1.0) {literal tiles $\kappa_{j,r}$};
+\node[box, fill=gray!15] (relay) at (4.0,1.0) {relay tiles $q,q',q''$};
+\node[box, fill=gray!15] (other) at (8.4,1.0) {relay tiles of the\\ other $k-1$ universes};
+\node[box, fill=green!12] (late) at (6.2,-0.4) {late tiles $d_i,d_i',d_{j,s},z,z',z''$};
+\draw[on] (sides) -- node[right]{\scriptsize the side of $\lambda_{j,r}$} (lit);
+\draw[on] (gates) -- node[right]{\scriptsize all gates} (relay);
+\draw[on] (relay) -- (late);
+\draw[on] (other) -- (late);
+\end{tikzpicture}
+\caption{The covering order of one universe of $P_k(\varphi)$. An arrow means that tiles of the upper box lie on tiles of the lower box: every literal tile lies under the side of its literal, the relay tiles lie under all gates of the universe, and every late tile lies under the relay tiles of all $k$ universes.}
+\label{fig:poset}
+\end{figure}
+
+\begin{theorem}\label{thm:six}
+For every $k\ge3$, $\varphi$ is satisfiable if and only if $P_k(\varphi)$ is winnable with capacity $k$.
+Hence for every fixed $k\ge3$, \TT$(k)$ is NP-complete even if every type has exactly six tiles.
+\end{theorem}
+
+\begin{proof}
+Membership in NP is \cref{cor:basic}.
+
+($\Rightarrow$)
+Let $\alpha$ satisfy $\varphi$, and for every $i$ let $s_i$ be $t_i$ if $\alpha(x_i)$ is true and $f_i$ otherwise, and $\bar s_i$ the other side.
+In every universe take $g_i,g_i',s_i$ for every $i$, and then $h_j,h_j',\kappa_{j,r}$ for every $j$, where $\lambda_{j,r}$ is a true literal of $C_j$; its side tile has been taken.
+Now all gates are taken.
+Take the three relay tiles of every universe; this frees all late tiles.
+In every universe take $\bar s_i,d_i,d_i'$ for every $i$, then the three remaining tiles of every $K_j$, and finally $z,z',z''$.
+The tray never holds more than two tiles.
+
+($\Leftarrow$)
+Fix a winning play, and let $T$ be the step at which the last of the $3k$ relay tiles is taken.
+No late tile is free before step $T$, so no late tile is taken up to step $T$.
+After step $T$ the tray holds at most $k-1$ tiles, so one of the $k$ universes has none of its tiles in the tray; we consider this universe.
+By \cref{lem:load}, the number of taken tiles of each of its types is divisible by three.
+All its gates are taken, because they lie on its relay tiles.
+The taken tiles of $V_i$ lie in $\{g_i,g_i',t_i,f_i\}$ and include both gates, so exactly three are taken, and exactly one of them is a side.
+Let $\alpha(x_i)$ be true if and only if $t_i$ is taken.
+The taken tiles of $K_j$ lie in $\{h_j,h_j'\}\cup\{\kappa_{j,r}:r\le c_j\}$, a set of at most five tiles that contains both gates; so exactly one literal tile $\kappa_{j,r}$ is taken, and the side lying on it is taken as well.
+If $\lambda_{j,r}=x_i$, that side is $t_i$ and $\alpha(x_i)$ is true; if $\lambda_{j,r}=\neg x_i$, it is $f_i$, so $t_i$ is not taken and $\alpha(x_i)$ is false.
+In both cases $\alpha$ satisfies $C_j$.
+\end{proof}
+
+The proof is a charging argument: the tray is too small to hold a tile of every universe, so one universe must have played by the rules.
+Since $P_k(\varphi)$ has linear size, we also get a lower bound under the Exponential Time Hypothesis (ETH).
+
+\begin{corollary}\label{cor:eth}
+Let $k\ge3$ be fixed.
+Unless ETH fails, \TT$(k)$ cannot be solved in time $2^{o(N)}$ on instances with $N$ tiles, and not in time $2^{o(b)}N^{O(1)}$ on instances with $b$ types of six tiles and no larger types.
+\end{corollary}
+
+\begin{proof}
+By ETH and the Sparsification Lemma~\cite{IPZ01}, 3-SAT cannot be solved in time $2^{o(n+m)}$, and $P_k(\varphi)$ has $6k(n+m+1)$ tiles and $k(n+m+1)$ types.
+\end{proof}
+
+Both bounds are tight up to the constant in the exponent: dynamic programming over the ideals takes time $2^N N^{O(1)}$ by \cref{lem:load}, and \cref{cor:few} gives time $10^b N^{O(1)}$ for fixed $k$.
+
+\subsection{Other matching rules}\label{sec:m}
+
+The contrast between \cref{thm:xp} and \cref{thm:six} is not tied to the number three.
+Let $m\ge2$, and consider the game in which $m$ equal tiles vanish from the tray, every type has a number of tiles divisible by $m$, and the tray has capacity $k\ge m$.
+\Cref{lem:load} holds with $\bmod\ m$ in place of $\bmod\ 3$.
+For $m=2$ this is a pair-matching game in the style of Mahjong solitaire, but with a tray.
+
+\begin{proposition}\label{prop:m}
+Consider the game in which $m\ge 2$ equal tiles vanish.
+\begin{enumerate}[(a)]
+\item If every type has exactly $m$ tiles, it can be decided in time $n^{2k+O(1)}$.
+\item If every type has exactly $2m$ tiles, it is NP-complete for every fixed $k\ge m$.
+\end{enumerate}
+\end{proposition}
+
+\begin{proof}
+(a) The load is $|S|-m\,c(S)$, which is submodular by the proof of \cref{lem:submod}.
+Taking a tile changes it by $+1$, or by $-(m-1)$ if the tile completes its type.
+\Cref{lem:uncross,lem:commit,lem:ne} and the proof of \cref{thm:xp} carry over word for word, with weight $m$ instead of three in the closure problem.
+
+(b) Modify $P_k(\varphi)$ as follows: every variable type and every clause type gets $m-1$ gates instead of two, $V_i$ gets $m-1$ late tiles, $K_j$ gets $m+1-c_j$ late tiles, and the relay type has $m$ relay tiles and $m$ late tiles.
+Every type has $2m$ tiles.
+The play of the direction ($\Rightarrow$) carries over, with groups of $m$ tiles instead of triples; the tray holds at most $m-1\le k-1$ tiles.
+For ($\Leftarrow$), consider again the step at which the last relay tile is taken and a universe without a tile in the tray; the number of taken tiles of each of its types is divisible by $m$.
+Of $V_i$, the $m-1$ gates are taken and possibly some sides, so exactly one side is taken.
+Of $K_j$, the $m-1$ gates are taken and possibly some of the at most three literal tiles; as the total is divisible by $m$, at least one literal tile is taken.
+The rest of the proof is unchanged.
+\end{proof}
+
+For $m=2$ the game is close to a classical scheduling problem.
+If the two tiles of every pair are comparable in the covering order, then taking the upper one occupies a unit of a resource and taking the lower one releases it.
+This is a special case, with costs $+1$ and $-1$, of \textsc{Sequencing to Minimize Maximum Cumulative Cost}~\cite[problem SS7]{GJ79}, which is NP-complete in general and solvable in polynomial time for series-parallel orders~\cite{AK78}.
+Part~(a) solves this special case in time $n^{O(K)}$ when the cumulative cost must not exceed $K$, and by \cref{sec:dpw} it contains directed pathwidth.
+
+\subsection{Isolated stacks: wiring}
+
+In the game a tile lies on few other tiles, and one may ask whether hardness needs orders as rich as those of $P_k(\varphi)$.
+It does not: we now show that isolated stacks suffice.
+The price is some wiring, made of three-tile types, that distributes the signals which $P_k(\varphi)$ gets for free from the order.
+All instances in the rest of this section have isolated stacks.
+A tile on which no tile lies is a \emph{top}; a tile that lies on no tile is a \emph{bottom}.
+
+A type with exactly three tiles is a \emph{wiring type}.
+We say that a wiring type is \emph{cleared} when all its tiles have been taken.
+We use two kinds of wiring types.
+\begin{itemize}
+\item A \emph{fan-out node} $\{i,o,o'\}$ has an \emph{input} $i$, which is a bottom, and two \emph{outputs} $o,o'$, which are tops, each lying on at most one tile.
+A \emph{fan-out tree} with $d\ge 1$ outputs is built from one node by repeatedly letting an unused output of an existing node lie on the input of a new node, until $\max(d,2)$ outputs are unused; it has $\max(d,2)-1$ nodes, and its input is the input of its first node.
+\item An \emph{AND node} $\{i,i',o\}$ has two inputs $i,i'$, which are bottoms, and an output $o$, which is a top.
+An \emph{AND tree} over $g\ge 2$ tops (its \emph{signals}) is built by repeatedly letting two unused signals lie on the inputs of a new node, whose output becomes a new signal; it has $g-1$ nodes, and its \emph{output} is the output of the last node.
+\end{itemize}
+Since the tiles of a wiring type are pairwise incomparable, a wiring type can be cleared as soon as its inputs are free; the outputs are free from the start.
+By \cref{lem:load}, at any moment a wiring type has zero or three taken tiles, unless some of its tiles are in the tray.
+This is the basic accounting principle of our proofs: \emph{partial progress occupies the tray.}
+
+The \emph{formula gadget} of $\varphi$ (\cref{fig:gadget}) consists of the variable types $V_1,\dots,V_n$ and the clause types $K_1,\dots,K_m$ of \cref{sec:six}, and of the following wiring.
+\begin{itemize}
+\item For every literal $\lambda$ with $\occ(\lambda)\ge 1$, a fan-out tree $F_\lambda$ with $\occ(\lambda)$ outputs.
+Its input lies under $t_i$ if $\lambda=x_i$ and under $f_i$ if $\lambda=\neg x_i$, and its outputs lie on the literal tiles $\kappa_{j,r}$ with $\lambda_{j,r}=\lambda$.
+\item An AND tree $A$ over the $2n+2m$ gates; its output is called $R$.
+\item A \emph{late fan-out} $L$, a fan-out tree with one output on each of the $D=2n+\sum_j(4-c_j)$ late tiles.
+Its input is called $\rho$.
+\end{itemize}
+Nothing else lies on anything.
+Every tile is either a top (gates, sides, outputs) or a bottom (late tiles, literal tiles, inputs), and every top lies on at most one bottom, so all stacks have height at most two.
+Every type has three or six tiles, and the gadget has $6n+6m+3\sum_{\lambda}\max(1,\occ(\lambda)-1)+3(2n+2m-1)+3(D-1)=O(n+m)$ tiles, the sum ranging over the literals that occur.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize, >={Stealth[length=2mm]},
+  tile/.style={draw, minimum width=7.6mm, minimum height=5.2mm, inner sep=0pt},
+  vt/.style={tile, fill=blue!14}, kt/.style={tile, fill=orange!25},
+  tree/.style={draw, rounded corners=2pt, fill=gray!12, align=center, inner sep=2.5pt, minimum height=6.5mm},
+  on/.style={->, semithick}]
+% top row: sides and gates
+\node[vt] (t) at (0,2.5) {$t_i$};
+\node[vt] (f) at (1.45,2.5) {$f_i$};
+\node[vt] (g) at (4.3,2.5) {$g_i$};
+\node[vt] (g2) at (5.15,2.5) {$g_i'$};
+\node[kt] (h) at (6.0,2.5) {$h_j$};
+\node[kt] (h2) at (6.85,2.5) {$h_j'$};
+% middle row: trees of wiring types
+\node[tree, minimum width=10mm] (Fx) at (0,1.25) {$F_{x_i}$};
+\node[tree, minimum width=10mm] (Fn) at (1.45,1.25) {$F_{\neg x_i}$};
+\node[tree, minimum width=10mm, dashed] (Fo) at (2.9,1.25) {$F_{\lambda_{j,2}}$};
+\node[tree, minimum width=34mm] (A) at (5.575,1.25) {AND tree $A$ over all gates};
+\node[tree, minimum width=34mm] (L) at (10.75,1.25) {late fan-out $L$};
+% bottom row: literal tiles and late tiles
+\node[kt] (k1) at (0,0) {$\kappa_{j,1}$};
+\node[kt] (k2) at (2.9,0) {$\kappa_{j,2}$};
+\node[vt] (d) at (9.5,0) {$d_i$};
+\node[vt] (d2) at (10.35,0) {$d_i'$};
+\node[kt] (e1) at (11.2,0) {$d_{j,1}$};
+\node[kt] (e2) at (12.05,0) {$d_{j,2}$};
+% arrows ("lies on")
+\draw[on] (t) -- (Fx);
+\draw[on] (f) -- (Fn);
+\draw[on] (Fx) -- (k1);
+\draw[on] (Fx.south west) -- ++(-0.3,-0.45) node[below left, inner sep=0pt] {\dots};
+\draw[on] (Fn) -- ++(0,-0.85) node[below, inner sep=1pt] {\dots};
+\draw[on, dashed] (Fo) -- (k2);
+\draw[on, dashed] (2.9,2.15) node[above, inner sep=1pt] {\scriptsize side of $\lambda_{j,2}$} -- (Fo);
+\foreach \x in {g,g2,h,h2} \draw[on] (\x) -- (\x |- A.north);
+\draw[on] (A) -- node[above, inner sep=2pt] {$R$ on $\rho$} (L);
+\foreach \x in {d,d2,e1,e2} \draw[on] (L.south -| \x) -- (\x);
+% legend
+\node[anchor=west, align=left, inner sep=0pt] at (9.2,2.5) {\textcolor{blue!60!black}{\rule{1.6mm}{1.6mm}} variable type $V_i$\\[1pt] \textcolor{orange!80!black}{\rule{1.6mm}{1.6mm}} clause type $K_j$};
+\end{tikzpicture}
+\caption{The formula gadget for a variable $x_i$ and a clause $C_j$ with $c_j=2$ literals, the first of which is $x_i$. Tiles of $V_i$ are blue and tiles of $K_j$ orange; gray boxes are trees of wiring types. An arrow means ``lies on'': a tile lies on the input of a tree, or the outputs of a tree lie on the tiles it points to. For $k=3$ the output $R$ of the AND tree lies on the input $\rho$ of the late fan-out (\cref{thm:k3}); for $k\ge 4$ a barrier and a stack of $k$ tiles are inserted between them (\cref{fig:gate}).}
+\label{fig:gadget}
+\end{figure}
+
+The wiring replaces the order of $P_k(\varphi)$: the fan-out tree $F_\lambda$ carries the choice of a side to the literal tiles, the AND tree collects all gates, and the late fan-out releases the late tiles.
+The intended play takes a triple $\{g_i,g_i',t_i\}$ or $\{g_i,g_i',f_i\}$ of every variable type, which opens the fan-outs of the true literals, then a triple $\{h_j,h_j',\kappa_{j,r}\}$ of every clause type for some true literal; it then fires the AND tree and the late fan-out, and finishes all six-tile types.
+
+\subsection{Capacity three}
+
+Let $I_3(\varphi)$ be the formula gadget in which $R$ lies on $\rho$.
+
+\begin{theorem}\label{thm:k3}
+$\varphi$ is satisfiable if and only if $I_3(\varphi)$ is winnable with capacity $3$.
+Hence \TT$(3)$ is NP-complete, even for isolated stacks of height at most two in which every type has three or six tiles; equivalently, \SH$(3)$ is NP-complete on two layers.
+\end{theorem}
+
+\begin{proof}
+Membership in NP is \cref{cor:basic}.
+In the following, \emph{clearing} three tiles of one type means taking them consecutively, in an order in which each is free; this never puts more than two tiles into the tray.
+
+($\Rightarrow$)
+Let $\alpha$ satisfy $\varphi$, and for every $i$ let $s_i$ be $t_i$ if $\alpha(x_i)$ is true and $f_i$ otherwise, and $\bar s_i$ the other side.
+(1) Clear $\{g_i,g_i',s_i\}$ for every $i$.
+(2) As long as some wiring type has three free tiles, clear it.
+This clears $F_\lambda$ for every true literal $\lambda$, so the literal tiles of true literals become free.
+(3) For every $j$ choose a true literal $\lambda_{j,r}$ and clear $\{h_j,h_j',\kappa_{j,r}\}$.
+(4) Repeat (2).
+All gates are now taken, so the AND tree is cleared, $R$ is taken, $\rho$ becomes free, $L$ is cleared, and all late tiles become free.
+(5) Clear $\{\bar s_i,d_i,d_i'\}$ for every $i$, and repeat (2); this clears the remaining fan-out trees.
+(6) Clear the three remaining tiles of every $K_j$, namely its other literal tiles and its late tiles.
+Every tile is taken and the tray never holds more than two tiles.
+
+($\Leftarrow$)
+Let a winning play be given.
+By \cref{lem:triples} it consists of consecutive triples of equal type.
+Let $T$ be the step at which the triple of the last node of the AND tree is completed.
+\emph{Every gate is taken before $T$:} the inputs of that node must be free before step $T$, so the tiles lying on them were taken before, and these are outputs of other AND nodes, which were taken in complete triples, or gates; by induction over the AND tree, all its nodes are cleared and all gates are taken before $T$.
+\emph{No late tile is taken before $T$:} a late tile is free only after the output of $L$ lying on it is taken, and that output is taken in a complete triple of its node, which needs the node's input to be free.
+Going up the tree $L$, the first node of $L$ is cleared before any late tile is taken, and this requires $\rho$ to be free, that is, $R$ taken.
+As $R$ belongs to the triple completed at step $T$, the first triple of $L$ starts after $T$.
+
+At step $T$ every type has $0$, $3$ or $6$ tiles taken.
+The taken tiles of $V_i$ lie in $\{g_i,g_i',t_i,f_i\}$ and include both gates, so there are exactly three of them, and exactly one side of $V_i$ is taken before $T$.
+Let $\alpha(x_i)$ be true if and only if $t_i$ is taken before $T$.
+Likewise, the taken tiles of $K_j$ lie in $\{h_j,h_j'\}\cup\{\kappa_{j,r}\}$, a set of at most five tiles containing both gates; so exactly one literal tile $\kappa_{j,r}$ is taken before $T$.
+When it was taken, the output of $F_{\lambda_{j,r}}$ lying on it had been taken, in a complete triple; going up $F_{\lambda_{j,r}}$, its first node was cleared, so its input was free, so the side lying on it was taken before $T$.
+If $\lambda_{j,r}=x_i$ that side is $t_i$, and $\alpha(x_i)$ is true; if $\lambda_{j,r}=\neg x_i$ it is $f_i$, so $t_i$ is not taken before $T$ and $\alpha(x_i)$ is false.
+In both cases $\lambda_{j,r}$ is true under $\alpha$, so $\alpha$ satisfies $\varphi$.
+\end{proof}
+
+\subsection{Larger trays: universes and late gates}
+
+With $k\ge 4$ the tray can hold tiles of several types, and the proof above breaks down: a player can keep the output $R$ in the tray, open the late tiles early, and use them to take the second triples of the six-tile types prematurely.
+As in \cref{sec:six} we defeat such shortcuts with several universes that guard each other's late tiles; a shortcut has to keep one tile in the tray for every universe it bypasses.
+With isolated stacks a tile cannot lie on many tiles, so the guards take the form of tall stacks.
+
+Let $w=k+1$.
+The instance $I_k(\varphi)$ consists of the following parts (\cref{fig:gate}).
+\begin{itemize}
+\item $w$ \emph{universes} $U^0,\dots,U^{k}$, disjoint copies of the formula gadget; superscripts name the copy, as in $R^p$, $\rho^p$ and $L^p$.
+\item In every universe $U^p$, the output $R^p$ lies on the input $\beta^p$ of a \emph{barrier} $B^p$, a fan-out tree with $2k$ outputs.
+\item For all $q\ne p$, a wiring type $\Gamma^{q,p}=\{\gamma^{q,p},\pi^{q,p},\bar\pi^{q,p}\}$.
+The tiles $\pi^{q,p}$ and $\bar\pi^{q,p}$ lie under two outputs of $B^p$; every output of $B^p$ is used for exactly one such tile.
+\item For every $q$, the $k$ tiles $\gamma^{q,p}$, $p\ne q$, form a stack whose bottom is $\rho^q$.
+\end{itemize}
+The stacks above the tiles $\rho^q$ have height $k+1$, all other stacks have height at most two, and every type has three or six tiles.
+The instance has $w\bigl(N_\varphi+3(2k-1)\bigr)+3wk=O(k(n+m)+k^2)$ tiles, where $N_\varphi$ is the size of the formula gadget.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize, >={Stealth[length=2mm]},
+  tile/.style={draw, minimum width=8mm, minimum height=4.6mm, inner sep=0pt},
+  tree/.style={draw, rounded corners=2pt, fill=gray!12, align=center, inner sep=2.5pt, minimum height=6mm},
+  on/.style={->, semithick}]
+\definecolor{c1}{RGB}{214,39,40}\definecolor{c2}{RGB}{44,160,44}\definecolor{c3}{RGB}{148,103,189}
+% the stack above rho^0
+\node[tile, fill=c1!25] (g1) at (0,2.1) {$\gamma^{0,1}$};
+\node[tile, fill=c2!25] (g2) at (0,1.6) {$\gamma^{0,2}$};
+\node[tile, fill=c3!25] (g3) at (0,1.1) {$\gamma^{0,3}$};
+\node[tile, fill=gray!12] (r0) at (0,0.6) {$\rho^0$};
+\node[tree] (L0) at (0,-0.4) {$L^0$ and the late\\ tiles of $U^0$};
+\draw[on] (r0) -- (L0);
+\node[anchor=east, align=right] at (-0.6,1.6) {stack of\\ height $k+1$};
+% universes 1..3 with barriers
+\foreach \p/\c in {1/c1,2/c2,3/c3} {
+  \node[tree, minimum width=22mm] (U\p) at (1.2+2.9*\p,2.1) {$U^{\p}$: gates $\to A^{\p}$};
+  \node[tree] (B\p) at (1.2+2.9*\p,1.05) {barrier $B^{\p}$};
+  \draw[on] (U\p) -- node[right] {$R^{\p}$} (B\p);
+  \node[tile, fill=\c!25] (p\p) at (0.75+2.9*\p,-0.1) {$\pi^{0,\p}$};
+  \node[tile, fill=\c!25] (q\p) at (1.65+2.9*\p,-0.1) {$\bar\pi^{0,\p}$};
+  \draw[on] (B\p.south -| p\p) -- (p\p);
+  \draw[on] (B\p.south -| q\p) -- (q\p);
+  \draw[on, gray] (B\p.south east) -- ++(0.3,-0.35) node[right, inner sep=1pt] {\scriptsize\dots};
+}
+\end{tikzpicture}
+\caption{The late gate of universe $U^0$, drawn for $k=3$ (four universes). The input $\rho^0$ of the late fan-out $L^0$ is the bottom of a stack of the $k$ tiles $\gamma^{0,p}$, $p\ne 0$. The wiring type $\Gamma^{0,p}$ (one colour each) consists of $\gamma^{0,p}$ and two tiles under outputs of the barrier $B^p$, which becomes free only after the AND tree of $U^p$ has fired. To expose $\rho^0$, a player must take every $\gamma^{0,p}$, either in a complete triple $\Gamma^{0,p}$, which certifies that universe $U^p$ fired, or by keeping $\gamma^{0,p}$ in the tray.}
+\label{fig:gate}
+\end{figure}
+
+\begin{theorem}\label{thm:general}
+For every $k\ge 3$, $\varphi$ is satisfiable if and only if $I_k(\varphi)$ is winnable with capacity $k$.
+Hence for every fixed $k\ge 3$, \TT$(k)$ is NP-complete, even for isolated stacks of height at most $k+1$ in which every type has three or six tiles.
+\end{theorem}
+
+\begin{proof}
+($\Rightarrow$)
+Run steps (1)--(3) of the proof of \cref{thm:k3} in every universe with the same satisfying assignment.
+In step (4), the closure now clears the AND trees and then every barrier $B^p$.
+Next it clears every $\Gamma^{q,p}$, from the top of each stack downwards: the tiles $\pi^{q,p},\bar\pi^{q,p}$ are free, and $\gamma^{q,p}$ becomes free once the tiles above it are taken.
+This exposes every $\rho^q$ and clears every late fan-out.
+Steps (5) and (6) then finish every universe.
+The tray never holds more than two tiles.
+
+($\Leftarrow$)
+Fix a winning play.
+In it every $\rho^q$ becomes free at some point; let $T_0$ be the first step after which some $\rho^q$ is free, and let $q$ be that universe.
+The tile taken at step $T_0$ lies on only one tile, so no other $\rho^p$ is free after step $T_0$, and none was free before.
+
+The \emph{account} of a universe $U^p$ consists of all tiles of $U^p$, including those of $B^p$ and $L^p$, and of the $k$ wiring types $\Gamma^{q',p}$ with $q'\ne p$.
+Every tile belongs to exactly one account.
+After step $T_0$ the tray holds at most $k-1$ tiles.
+There are $k$ universes other than $U^q$, so one of them, say $U^p$, has no tile of its account in the tray after step $T_0$.
+We show that $U^p$ certifies a satisfying assignment.
+
+\emph{(a)} By \cref{lem:load}, after step $T_0$ every wiring type of the account of $U^p$ has zero or three taken tiles, and every six-tile type of $U^p$ has zero, three or six.
+
+\emph{(b) All gates of $U^p$ are taken.}
+The tile $\gamma^{q,p}$ lies above $\rho^q$ and is therefore taken.
+By (a), $\Gamma^{q,p}$ is cleared, so $\pi^{q,p}$ is taken, and hence so is the output of $B^p$ lying on it.
+By (a), the node of $B^p$ containing this output is cleared; so its input was free, and the tile lying on that input was taken.
+Repeating this argument up the tree, the first node of $B^p$ is cleared, so its input $\beta^p$ was free and $R^p$ was taken.
+By (a) and induction down the AND tree $A^p$, every node of $A^p$ is cleared, and every gate of $U^p$ was taken.
+
+\emph{(c) No late tile of $U^p$ is taken.}
+Otherwise the output of $L^p$ lying on it was taken, and by (a) and induction up $L^p$ the first node of $L^p$ is cleared, so $\rho^p$ was taken by step $T_0$.
+This is impossible, since $\rho^p$ was never free up to step $T_0$.
+
+\emph{(d)} Now the counting argument of \cref{thm:k3} applies to $U^p$ after step $T_0$.
+By (a)--(c), each $V^p_i$ has exactly three taken tiles, its two gates and one side.
+Let $\alpha(x_i)$ be true if and only if $t^p_i$ is taken.
+Each $K^p_j$ has exactly three taken tiles, its two gates and one literal tile $\kappa^p_{j,r}$.
+By (a) and induction up $F^p_{\lambda_{j,r}}$, the side lying on the input of $F^p_{\lambda_{j,r}}$ is taken, so $\lambda_{j,r}$ is true under $\alpha$.
+Hence $\alpha$ satisfies $\varphi$.
+\end{proof}
+
+As in the proof of \cref{thm:six}, every shortcut that opens a late gate early leaves a tile of the bypassed universe in the tray, and a tray of capacity $k$ cannot pay for $k$ of them.
+The stack above $\rho^q$ involves only the other universes, which is why we use $k+1$ of them here.
+
+\subsection{The actual game}
+
+\begin{corollary}\label{cor:game}
+\SH$(7)$, the decision problem of the actual game with all tiles known, is NP-complete.
+This holds for levels consisting of isolated stacks of height at most eight, and also for levels on three layers.
+\end{corollary}
+
+\begin{proof}
+The first claim is \cref{thm:general} for $k=7$, with stacks realized as explained in \cref{sec:model}.
+For three layers, start from $I_7(\varphi)$ and change only the stacks above the tiles $\rho^q$.
+Put $\rho^q$ at position $(x,y)$ in layer $0$, and the seven tiles $\gamma^{q,p}$ at the four positions $(x\pm\frac12,y\pm\frac12)$ in layers $1$ and $2$, at most two at each position.
+Every $\gamma^{q,p}$ overlaps $\rho^q$ and the tiles at its own position, and nothing else, because distinct positions differ by a whole unit in some coordinate.
+So $\rho^q$ is free exactly when all seven tiles $\gamma^{q,p}$ are taken, and taking one of them frees no tile $\rho^{q'}$ with $q'\ne q$.
+These are the only properties of the stacks that the proof of \cref{thm:general} uses, and the play of the direction ($\Rightarrow$) remains valid when each stack's $\Gamma$ types are cleared from the top layer down.
+\end{proof}
+
+In the same way, $\lceil k/4\rceil+1$ layers suffice for every $k$.
+
+% ===========================================================================
+\section{Large trays: directed pathwidth and pebbling}\label{sec:pebbling}
+
+By \cref{thm:xp}, three-uniform instances are easy for every fixed tray, but the exponent of the running time grows with $k$.
+This section shows that the growth is hard to avoid.
+Three-uniform instances express two classical layout problems, with the size of the tray in the role of the width: directed pathwidth, whose fixed-parameter tractability is a well-known open problem, and one-shot pebbling.
+In particular, they are NP-complete when $k$ is part of the input.
+
+\subsection{Directed pathwidth}\label{sec:dpw}
+
+Let $D$ be a digraph without loops, with vertex set $V(D)$.
+For an ordering $x_1,\dots,x_s$ of $V(D)$ and $0\le i\le s$, let $O_i$ be the set of vertices among $x_1,\dots,x_i$ that have an in-neighbour among $x_{i+1},\dots,x_s$.
+The minimum of $\max_i|O_i|$ over all orderings is the \emph{directed vertex separation number} of $D$, which equals its \emph{directed pathwidth} $\mathrm{dpw}(D)$~\cite{YangCao08}: the sets $O_{i-1}\cup\{x_i\}$ are the bags of a directed path decomposition, and every directed path decomposition arises from an ordering in this way, up to enlarging bags.
+Directed pathwidth generalizes the pathwidth of undirected graphs: if every edge of a graph $G$ is replaced by two opposite arcs, the resulting digraph has directed pathwidth $\mathrm{pw}(G)$~\cite{Barat06}.
+
+\begin{theorem}\label{thm:dpw}
+For every digraph $D$ without loops and with $s\ge 1$ vertices there is a three-uniform instance $T(D)$ with $3s$ tiles that is winnable with capacity $k$ if and only if $k\ge 2\,\mathrm{dpw}(D)+3$.
+\end{theorem}
+
+\begin{proof}
+Every vertex $x$ gets a type $\{a_x,b_x,c_x\}$.
+The tile $a_x$ lies on $b_x$, and $b_w$ lies on $c_x$ for every arc $(w,x)$ of $D$.
+No tile lies under a tile $c_x$, so the relation is acyclic.
+We say that $x$ is \emph{placed} when $b_x$ is taken; thus $c_x$ can be taken only after all in-neighbours of $x$ have been placed.
+
+Let $x_1,\dots,x_s$ be an ordering with $\max_i|O_i|=d$.
+In round $i=1,\dots,s$ take $a_{x_i}$ and $b_{x_i}$, and then every tile $c_x$ that has not been taken and for which $x$ and all in-neighbours of $x$ are among $x_1,\dots,x_i$.
+After round $i$ the tiles in the tray are $a_x$ and $b_x$ for $x\in O_i$, and during round $i$ the tray holds at most $2|O_{i-1}|+2\le 2d+2$ tiles.
+So this play wins with capacity $2d+3$.
+
+Conversely, consider a play that wins with capacity $k$, and let $x_1,\dots,x_s$ be the vertices in the order in which they are placed.
+Fix $i$, and let $\theta$ be the moment right after $b_{x_i}$ is taken if $c_{x_i}$ is taken later, and the moment right before $b_{x_i}$ is taken otherwise.
+At $\theta$ the tray contains two tiles of the type of $x_i$, namely $a_{x_i}$ and one of $b_{x_i},c_{x_i}$.
+Every $x\in O_{i-1}$ has been placed before $\theta$ and has an in-neighbour $x_l$ with $l\ge i$.
+Since $b_{x_l}$ is not taken before $b_{x_i}$, the tile $c_x$ is not taken before $\theta$, so $a_x$ and $b_x$ are in the tray at $\theta$.
+Hence $k-1\ge 2|O_{i-1}|+2$ for every $i$.
+As $O_s=\emptyset$, this gives $k\ge 2\max_i|O_i|+3\ge 2\,\mathrm{dpw}(D)+3$.
+\end{proof}
+
+\begin{corollary}\label{cor:dpw}
+\begin{enumerate}[(a)]
+\item \TT{} with $k$ part of the input is NP-complete even for three-uniform instances.
+\item If three-uniform instances of \TT$(k)$ can be decided in time $f(k)\cdot n^{O(1)}$ for some function $f$, then directed pathwidth is fixed-parameter tractable.
+\item Assuming the Small Set Expansion Conjecture, the least capacity with which a three-uniform instance is winnable cannot be approximated in polynomial time within any constant factor.
+\end{enumerate}
+\end{corollary}
+
+\begin{proof}
+Deciding whether a graph has pathwidth at most a given number is NP-complete~\cite{ACP87}, and by \cref{thm:dpw} this problem reduces to three-uniform \TT; membership in NP is \cref{cor:basic}.
+For (b), note that $\mathrm{dpw}(D)\le d$ holds if and only if $T(D)$ is winnable with capacity $2d+3$.
+For (c), let $D$ be the symmetric digraph of a graph $G$ with at least one edge.
+A capacity $k'$ that is at most $\alpha$ times the least winning capacity $2\,\mathrm{pw}(G)+3$ of $T(D)$ yields the bound $(k'-3)/2\le\alpha\,\mathrm{pw}(G)+\frac32(\alpha-1)\le\frac{5\alpha-3}{2}\,\mathrm{pw}(G)$ on the pathwidth, and approximating the pathwidth within any constant factor is hard under this conjecture~\cite{APW12}.
+\end{proof}
+
+Whether directed pathwidth is fixed-parameter tractable has been open for a long time~\cite{GLS25}; for general digraphs, the algorithm of Tamaki~\cite{Tamaki11}, with running time $n^{O(d)}$ for width $d$, is to our knowledge still the best one.
+Part~(b) says that improving \cref{thm:xp} to a fixed-parameter algorithm would settle this question.
+In the other direction, \cref{thm:xp} applied to $T(D)$ decides $\mathrm{dpw}(D)\le d$ in time $s^{O(d)}$, so it contains Tamaki's theorem apart from the constant in the exponent.
+We do not know whether the two problems are equivalent: the covering order of a level may relate arbitrary tiles at no cost, and we see no way to express this in terms of directed pathwidth.
+
+\begin{remark}\label{rem:dpwm}
+For the game in which $m\ge2$ equal tiles vanish (\cref{sec:m}), let the type of a vertex $x$ consist of a chain $a^1_x\lies\dots\lies a^{m-1}_x$ and a tile $c_x$ that lies under $a^{m-1}_w$ for every in-neighbour $w$ of $x$.
+The same proof shows that the least winning capacity is $(m-1)(\mathrm{dpw}(D)+1)+1$.
+For $m=2$ this is $\mathrm{dpw}(D)+2$, and nothing changes if $a^1_x$ also lies on $c_x$; so already the game with ordered pairs computes directed pathwidth.
+\end{remark}
+
+\subsection{One-shot pebbling}
+
+The covering order can also express the precedence constraints of a computation.
+Let $G=(N,E)$ be a directed acyclic graph and $r\ge 1$.
+A \emph{zero-I/O one-shot pebbling} of $G$ with $r$ pebbles is a sequence of moves of two kinds: \emph{place} a pebble on a node that has never carried one and whose predecessors all carry pebbles, or \emph{remove} a pebble.
+At no time may more than $r$ pebbles be on $G$, and at the end every sink must carry a pebble.
+This is the single-processor red--blue pebble game of Böhnlein, Papp and Yzelman in its one-shot variant, restricted to strategies of I/O cost zero, for which blue pebbles are useless.
+They proved that deciding whether such a strategy exists is NP-hard~\cite[Theorem~15 of the arXiv version]{BPYarxiv}.
+Note that a pebble cannot slide from a node to its successor, unlike in the sliding variants of pebbling~\cite{vEBvL79}.
+Every node is placed exactly once, because every node is a sink or has a path to one.
+
+\begin{theorem}\label{thm:pebbling}
+For every directed acyclic graph $G$ there is an instance $I(G)$ of \TT{} with $6|N|$ tiles, every type having exactly three tiles, such that $I(G)$ is winnable with capacity $2r+2$ if and only if $G$ has a zero-I/O one-shot pebbling with $r$ pebbles.
+Moreover, the least capacity with which $I(G)$ is winnable is $2r^*+2$, where $r^*$ is the least such $r$.
+\end{theorem}
+
+\begin{proof}
+For every node $v$ we create two types $A_v=\{a_v,b_v,c_v\}$ and $A'_v=\{a'_v,b'_v,c'_v\}$, and we require the following precedences, each written as $x\prec y$:
+\begin{enumerate}[(P1)]
+\item $x\prec y$ for $x\in\{a_u,a'_u\}$ and $y\in\{a_v,a'_v\}$, for every arc $(u,v)$: a node is placed after its predecessors;
+\item $x\prec y$ for $x\in\{a_v,a'_v\}$ and $y\in\{c_u,c'_u\}$, for every arc $(u,v)$: a pebble is removed only after all successors are placed;
+\item $a_v\prec b_v,c_v,c'_v$ and $a'_v\prec b'_v,c'_v,c_v$, for every node $v$;
+\item $x\prec y$ for $x\in\{a_w,a'_w\}$ and $y\in\{c_s,c'_s\}$, for every sink $s$ and every node $w$: sinks keep their pebbles until all nodes are placed.
+\end{enumerate}
+Only $a$-tiles precede other tiles, and among themselves they follow the order of $G$; so $\prec$ is acyclic.
+While $a_v$ and $a'_v$ are taken but neither $c_v$ nor $c'_v$ is, both $A_v$ and $A'_v$ contribute at least one tile to the tray; we say that $v$ is \emph{active}.
+
+($\Leftarrow$)
+Suppose $I(G)$ is won with capacity $2r+2$.
+For each node $v$ let $p_v$ be the step at which the later of $a_v,a'_v$ is taken, and $e_v$ the step at which the earlier of $c_v,c'_v$ is taken; by (P3), $p_v<e_v$, and $v$ is active exactly at the steps $s$ with $p_v\le s<e_v$.
+Place a pebble on $v$ at step $p_v$ and remove it at step $e_v$, and stop after the last placement $p^*=\max_v p_v$.
+For an arc $(u,v)$, (P1) gives $p_u<p_v$ and (P2) gives $e_u>p_v$, so the predecessors of $v$ carry pebbles when $v$ is placed.
+By (P4), every sink is still active at step $p^*$.
+Each active node contributes at least two tiles to the tray, which holds at most $2r+1$; so at most $r$ pebbles are ever on $G$.
+
+($\Rightarrow$)
+Take a pebbling with $r$ pebbles.
+Without loss of generality the pebble of a node that is not a sink is removed right after the last of its successors is placed, the pebbles of the sinks stay until all nodes are placed, and then all pebbles are removed.
+Translate placing $v$ into taking $a_v,a'_v$, and removing the pebble of $v$ into taking $b_v,c_v,b'_v,c'_v$.
+The precedences hold by construction.
+If $X$ pebbles are on $G$, the tray holds $2X$ tiles between moves.
+During a placement the tray grows to at most $2r$, and during the removal of a pebble it holds at most $2X+1\le 2r+1$ tiles.
+Hence the play is winning with capacity $2r+2$.
+
+\emph{Minimum capacity.}
+By the two directions, capacity $2r^*+2$ suffices, and every winning capacity $k$ satisfies $\lfloor (k-1)/2\rfloor\ge r^*$, that is, $k\ge 2r^*+1$.
+Suppose some play wins with capacity $2r^*+1$.
+The pebbling constructed in the direction ($\Leftarrow$) uses at most $r^*$ pebbles, hence exactly $r^*$ at some step, which is a step $p_v$.
+After that step the tray holds at least $2r^*$ tiles, so exactly $2r^*$: each active node contributes exactly two, and no other node contributes.
+The next tile taken is either an $a$-tile of a node none of whose tiles has been taken, or a $b$- or $c$-tile of an active node, whose type then has two taken tiles.
+In both cases the tray then holds $2r^*+1$ tiles.
+A next tile exists, since active nodes have untaken tiles, so the play cannot continue.
+This contradiction proves the claim.
+\end{proof}
+
+Since the pebbling problem is NP-hard, \cref{thm:pebbling} gives a second proof of \cref{cor:dpw}(a).
+Combined with \cref{thm:xp}, it yields an $n^{O(r)}$ algorithm for zero-I/O one-shot pebbling with $r$ pebbles.
+As a source of hardness for small trays, pebbling may be weaker than directed pathwidth: for register allocation with rescheduling, a close relative of one-shot pebbling, Bodlaender, Gustedt and Telle gave a linear-time algorithm for every fixed number of registers, and showed that the problem becomes hard for the W-hierarchy when there are registers of two types~\cite{BGT98}.
+The instances of \cref{thm:dpw,thm:pebbling} are given by partial orders and are not stack instances.
+
+% ===========================================================================
+\section{Implementation and validation}\label{sec:verify}
+
+All algorithms and constructions of this paper are explicit, and we have implemented them.
+An exact solver for \TT{} serves as a reference.
+By \cref{lem:load} a position is a set of taken tiles, so a memoized depth-first search over these sets decides an instance, both for triples and for the rule that $m$ equal tiles vanish.
+The safe moves of \cref{lem:closing} prune this search considerably, and for $k=3$ it suffices to branch over whole triples (\cref{lem:triples}).
+The algorithm of \cref{sec:xp} is implemented independently of the solver; it computes the minimizers of step~(3) by maximum flow and outputs a winning play, which is replayed with an explicit tray.
+
+\subparagraph*{The algorithm.}
+On $12{,}000$ random three-uniform instances with up to eleven types and $3\le k\le 7$, the algorithm of \cref{thm:xp} gave the same answer as the exact solver and returned a valid play whenever one exists; the same holds for $9{,}000$ random instances of the games with $m\in\{2,4,5\}$ (\cref{prop:m}).
+The minimization in step~(3) is essential: the variant that commits to the first non-expanding extension it finds gave a wrong answer on $14$ of $6{,}000$ such instances.
+The effect of commitment is visible on unwinnable instances that consist of $c$ independent pairs of types, each of which forces a tile to be held in the tray, and one stack that cannot be cleared.
+With $k=4$ the memoized search visits $3{,}232$, $270{,}336$ and $12{,}345{,}344$ positions for $c=4$, $8$ and $12$, whereas the algorithm rejects after $32$, $60$ and $88$ calls of \textsc{NE}.
+
+\subparagraph*{Layouts.}
+For $600$ random digraphs $D$ with at most seven vertices, the least winning capacity of $T(D)$ is $2\,\mathrm{dpw}(D)+3$, where the directed pathwidth is computed by dynamic programming over vertex subsets; for $600$ further digraphs, the variants of \cref{rem:dpwm} for pairs and for quadruples attain the predicted capacities as well.
+For $600$ random directed acyclic graphs with at most seven nodes, the least winning capacity of $I(G)$ is $2r^*+2$, in accordance with \cref{thm:pebbling}.
+
+\subparagraph*{Reductions.}
+The instance $I_3(\varphi)$ of \cref{thm:k3} is winnable exactly for the satisfiable formulas among $3{,}717$ formulas, which include all formulas with at most three distinct clauses on at most three variables.
+The instance $P_3(\varphi)$ of \cref{thm:six} is winnable exactly for the satisfiable formulas among all $95$ formulas with at most two variables and at most three clauses, and so are the corresponding instances for pairs (\cref{prop:m}) with $k=2$.
+For larger trays the instances $P_k(\varphi)$ and $I_k(\varphi)$ are out of reach of exhaustive search.
+Here we checked the core of the proof of \cref{thm:six} on a single universe for $4\le k\le 7$: for each of $3{,}046$ formulas with at most three variables and at most three clauses, the relay tiles can be taken with an empty tray if and only if the formula is satisfiable.
+Moreover, for $k\le 8$ we replayed the winning plays of \cref{thm:six,thm:general} on instances with up to $2{,}187$ tiles, and we verified the structure of these instances, including the covering orders induced by the coordinates of the levels of \cref{cor:game}.
+
+% ===========================================================================
+\section{Conclusion and open problems}\label{sec:open}
+
+We have classified the perfect-information version of \emph{Sheep a Sheep} along its two natural parameters, the capacity of the tray and the number of tiles per type.
+The tray by itself turns out to be a benign resource: once the triples are fixed, the game is a layout problem with a submodular width function, which is tractable for every fixed tray and at least as hard as directed pathwidth when the tray is a parameter.
+The difficulty of the game comes from the freedom to choose which equal tiles vanish together.
+This freedom makes the game NP-complete already for the smallest tray and for the simplest levels, isolated stacks, and it does so in every game in which $m\ge 2$ equal tiles vanish.
+We conclude with some open problems.
+
+\begin{enumerate}
+\item Is \TT{} with three tiles per type fixed-parameter tractable in $k$, or is it W[1]-hard?
+By \cref{cor:dpw}, a fixed-parameter algorithm would also be one for directed pathwidth.
+The converse is not clear, because the covering order relates arbitrary tiles at no cost.
+This freedom might make hardness easier to prove for the game than for directed pathwidth; several layout problems of bounded width are hard for levels of the W hierarchy~\cite{BFH94}.
+The question is already open for pairs that are ordered by the covering relation, that is, for sequencing jobs with costs $+1$ and $-1$ so as to keep the cumulative cost below a bound that is the parameter (\cref{sec:m}).
+\item The game uses a small fixed set of pictures, whereas our reductions use $\Theta(n+m)$ types.
+With at most $(k-1)/2$ types every level is winnable (\cref{cor:basic}); for the game's tray this means three pictures.
+Does hardness for a fixed tray survive with a constant number of types?
+\item What is the complexity for isolated stacks of height two and $k\ge 4$?
+For Mahjong solitaire this case is easy~\cite{deBondt12}.
+Is the problem also hard for isolated stacks in which every type has exactly six tiles?
+\item In the game, covered tiles are hidden.
+How hard is it to play well against an unknown level, in the spirit of the stochastic results of Condon et al.~\cite{CFLS97}?
+\item How do the aids change the picture, in particular the aid that moves three tiles out of the tray, and the undo when tiles are hidden?
+\item Counting the winning plays, or estimating the probability that a random level is winnable, would put the reported clearance rate of $0.1\%$ into perspective.
+\end{enumerate}
+
+% ===========================================================================
+\subparagraph*{Use of generative AI.}
+% The LIPIcs policy requires the authors to disclose substantial use of generative AI
+% and to take full responsibility for the content. Complete or correct this paragraph.
+[\emph{To be completed by the authors.}]
+The choice of the problem, the literature search, the algorithm, the constructions and their proofs, the verification code, and a first draft of this paper were produced with the help of a large language model (Claude, by Anthropic).
+[\emph{Describe here how the authors checked the proofs, the references and the code, and to what extent the text was revised by them.}]
+
+\bibliography{refs}
+
+\end{document}
